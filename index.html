@@ -1,0 +1,760 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Shadow Combat - 2D Fighter</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background: #111; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; touch-action: none; }
+        #game-container { position: relative; width: 100vw; height: 100vh; display: flex; align-items: center; justify-content: center; background: #000; }
+        canvas { background: linear-gradient(to bottom, #202020, #111); border-bottom: 4px solid #444; box-shadow: 0 0 50px rgba(0,0,0,0.5); }
+        .ui-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 10; }
+        .pointer-all { pointer-events: all; }
+        .health-bar { height: 20px; background: #444; border: 2px solid #fff; position: relative; width: 40%; overflow: hidden; }
+        .health-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #f00, #ff4d4d); transition: width 0.2s ease-out; }
+        .stamina-bar { height: 8px; background: #222; margin-top: 4px; position: relative; overflow: hidden; }
+        .stamina-fill { height: 100%; width: 100%; background: #00f0ff; transition: width 0.1s linear; }
+        .controls-mobile { position: absolute; bottom: 20px; width: 100%; display: flex; justify-content: space-between; padding: 0 20px; box-sizing: border-box; }
+        .d-pad { display: grid; grid-template-columns: repeat(3, 60px); grid-template-rows: repeat(2, 60px); gap: 10px; }
+        .action-pad { display: grid; grid-template-columns: repeat(2, 70px); grid-template-rows: repeat(2, 70px); gap: 10px; }
+        .btn { background: rgba(255,255,255,0.1); border: 2px solid rgba(255,255,255,0.3); color: white; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; user-select: none; -webkit-tap-highlight-color: transparent; }
+        .btn:active { background: rgba(255,255,255,0.4); transform: scale(0.95); }
+        .hidden { display: none !important; }
+        .menu-bg { background: rgba(0,0,0,0.85); backdrop-filter: blur(5px); }
+        @keyframes hit-flash { 0% { opacity: 0; } 50% { opacity: 0.5; } 100% { opacity: 0; } }
+        .hit-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: white; pointer-events: none; opacity: 0; z-index: 5; }
+        .flash { animation: hit-flash 0.15s; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas"></canvas>
+    <div id="hit-overlay" class="hit-overlay"></div>
+
+    <!-- HUD -->
+    <div class="ui-overlay flex flex-col p-4 md:p-8">
+        <div class="flex justify-between items-start">
+            <div class="w-full">
+                <div class="flex items-center gap-2 mb-1">
+                    <span class="text-white font-bold text-lg shadow-lg" id="p1-name">PLAYER 1</span>
+                    <span id="p1-wins" class="text-yellow-400 font-bold"></span>
+                </div>
+                <div class="health-bar"><div id="p1-health" class="health-fill"></div></div>
+                <div class="stamina-bar w-40"><div id="p1-stamina" class="stamina-fill"></div></div>
+            </div>
+            <div class="flex flex-col items-center px-4">
+                <div id="timer" class="text-white text-4xl font-black italic italic">99</div>
+                <div id="level-display" class="text-red-500 font-bold text-xs uppercase tracking-widest mt-1">LEVEL 1</div>
+            </div>
+            <div class="w-full flex flex-col items-end text-right">
+                <div class="flex items-center gap-2 mb-1">
+                    <span id="p2-wins" class="text-yellow-400 font-bold"></span>
+                    <span class="text-white font-bold text-lg shadow-lg" id="p2-name">AI OVERLORD</span>
+                </div>
+                <div class="health-bar ml-auto"><div id="p2-health" class="health-fill"></div></div>
+                <div class="stamina-bar w-40 ml-auto"><div id="p2-stamina" class="stamina-fill"></div></div>
+            </div>
+        </div>
+        
+        <!-- Combo Counter -->
+        <div class="flex justify-between mt-4">
+            <div id="p1-combo" class="text-white text-2xl font-black italic opacity-0">COMBO x2</div>
+            <div id="p2-combo" class="text-white text-2xl font-black italic opacity-0 text-right">COMBO x2</div>
+        </div>
+    </div>
+
+    <!-- Mobile Controls -->
+    <div id="mobile-controls" class="controls-mobile pointer-none lg:hidden">
+        <div class="d-pad pointer-all">
+            <div class="btn w-16 h-16 text-2xl" id="ctrl-left">←</div>
+            <div class="btn w-16 h-16 text-2xl" id="ctrl-jump">↑</div>
+            <div class="btn w-16 h-16 text-2xl" id="ctrl-right">→</div>
+            <div class="btn w-16 h-16 text-2xl" id="ctrl-down">↓</div>
+        </div>
+        <div class="flex flex-col items-center gap-4">
+            <button onclick="pauseGame()" class="pointer-all btn w-12 h-12 bg-white/10 rounded-full text-xs">||</button>
+        </div>
+        <div class="action-pad pointer-all">
+            <div class="btn w-16 h-16 bg-red-600/50" id="ctrl-punch">P</div>
+            <div class="btn w-16 h-16 bg-blue-600/50" id="ctrl-kick">K</div>
+            <div class="btn w-16 h-16 bg-yellow-600/50" id="ctrl-block">B</div>
+            <div class="btn w-16 h-16 bg-purple-600/50" id="ctrl-special">S</div>
+        </div>
+    </div>
+
+    <!-- Menus -->
+    <div id="main-menu" class="absolute inset-0 flex flex-col items-center justify-center menu-bg z-50 p-6">
+        <h1 class="text-6xl md:text-8xl text-white font-black italic mb-8 tracking-tighter shadow-red-500">SHADOW COMBAT</h1>
+        <div class="flex flex-col gap-4 w-full max-w-md">
+            <button onclick="startGame('ai')" class="bg-red-600 hover:bg-red-700 text-white font-bold py-4 px-8 rounded-lg transform transition active:scale-95 text-xl">SINGLE PLAYER (100 LEVELS)</button>
+            <button onclick="openMultiplayer()" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-4 px-8 rounded-lg transform transition active:scale-95 text-xl">LOCAL MULTIPLAYER (P2P)</button>
+            <div class="text-gray-400 text-center mt-4 text-sm">
+                PC: WASD to Move, J: Punch, K: Kick, L: Block, Space: Special<br>
+                Mobile: Use on-screen controls
+            </div>
+        </div>
+    </div>
+
+    <div id="multiplayer-menu" class="absolute inset-0 flex flex-col items-center justify-center menu-bg z-50 p-6 hidden">
+        <h2 class="text-4xl text-white font-black mb-6">LOCAL MULTIPLAYER</h2>
+        <div class="flex flex-col gap-4 w-full max-w-lg bg-gray-900 p-6 rounded-xl">
+            <div id="multi-init">
+                <button onclick="hostGame()" class="w-full bg-green-600 text-white py-3 rounded mb-4 font-bold">HOST GAME</button>
+                <button onclick="joinGameUI()" class="w-full bg-indigo-600 text-white py-3 rounded font-bold">JOIN GAME</button>
+                <button onclick="closeMultiplayer()" class="w-full text-gray-400 mt-4 text-sm underline">BACK</button>
+            </div>
+            <div id="multi-host" class="hidden">
+                <p class="text-white mb-2">Copy this code to your friend:</p>
+                <textarea id="host-offer" class="w-full h-24 bg-black text-xs text-green-500 p-2 border border-gray-700 mb-4" readonly></textarea>
+                <p class="text-white mb-2">Then paste their answer code here:</p>
+                <textarea id="host-answer-input" class="w-full h-24 bg-black text-xs text-blue-500 p-2 border border-gray-700 mb-4" placeholder="Paste Answer Here..."></textarea>
+                <button onclick="connectHost()" class="w-full bg-blue-600 text-white py-2 rounded font-bold">START CONNECTION</button>
+            </div>
+            <div id="multi-join" class="hidden">
+                <p class="text-white mb-2">Paste host's code here:</p>
+                <textarea id="join-offer-input" class="w-full h-24 bg-black text-xs text-green-500 p-2 border border-gray-700 mb-4" placeholder="Paste Offer Here..."></textarea>
+                <button onclick="generateAnswer()" class="w-full bg-indigo-600 text-white py-2 rounded font-bold mb-4">GENERATE ANSWER</button>
+                <div id="join-answer-box" class="hidden">
+                    <p class="text-white mb-2">Copy this answer back to host:</p>
+                    <textarea id="join-answer-out" class="w-full h-24 bg-black text-xs text-blue-500 p-2 border border-gray-700 mb-4" readonly></textarea>
+                    <p class="text-yellow-400 text-xs text-center italic">Waiting for connection...</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="victory-screen" class="absolute inset-0 flex flex-col items-center justify-center menu-bg z-50 p-6 hidden">
+        <h2 id="victory-text" class="text-7xl text-white font-black italic mb-8 tracking-tighter">PLAYER 1 WINS</h2>
+        <div class="flex flex-col gap-4 w-full max-w-xs">
+            <button id="next-level-btn" onclick="nextLevel()" class="bg-red-600 hover:bg-red-700 text-white font-bold py-4 px-8 rounded-lg">NEXT LEVEL</button>
+            <button onclick="location.reload()" class="bg-gray-600 hover:bg-gray-700 text-white font-bold py-4 px-8 rounded-lg">MAIN MENU</button>
+        </div>
+    </div>
+
+    <div id="pause-menu" class="absolute inset-0 flex flex-col items-center justify-center menu-bg z-50 p-6 hidden">
+        <h2 class="text-5xl text-white font-black italic mb-8 tracking-tighter">PAUSED</h2>
+        <div class="flex flex-col gap-4 w-full max-w-xs">
+            <button onclick="resumeGame()" class="bg-green-600 hover:bg-green-700 text-white font-bold py-4 px-8 rounded-lg">RESUME</button>
+            <button onclick="location.reload()" class="bg-gray-600 hover:bg-gray-700 text-white font-bold py-4 px-8 rounded-lg">QUIT</button>
+        </div>
+    </div>
+</div>
+
+<script>
+/**
+ * AUDIO SYSTEM
+ */
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+function playSound(type) {
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+
+    const now = audioCtx.currentTime;
+    if (type === 'punch') {
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(150, now);
+        osc.frequency.exponentialRampToValueAtTime(40, now + 0.1);
+        gain.gain.setValueAtTime(0.3, now);
+        gain.gain.exponentialRampToValueAtTime(0.01, now + 0.1);
+        osc.start();
+        osc.stop(now + 0.1);
+    } else if (type === 'kick') {
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(100, now);
+        osc.frequency.exponentialRampToValueAtTime(30, now + 0.15);
+        gain.gain.setValueAtTime(0.4, now);
+        gain.gain.exponentialRampToValueAtTime(0.01, now + 0.15);
+        osc.start();
+        osc.stop(now + 0.15);
+    } else if (type === 'hit') {
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(80, now);
+        gain.gain.setValueAtTime(0.5, now);
+        gain.gain.linearRampToValueAtTime(0, now + 0.1);
+        osc.start();
+        osc.stop(now + 0.1);
+    } else if (type === 'jump') {
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(200, now);
+        osc.frequency.exponentialRampToValueAtTime(400, now + 0.2);
+        gain.gain.setValueAtTime(0.1, now);
+        gain.gain.linearRampToValueAtTime(0, now + 0.2);
+        osc.start();
+        osc.stop(now + 0.2);
+    }
+}
+
+/**
+ * GAME CORE
+ */
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const overlay = document.getElementById('hit-overlay');
+
+let gameWidth, gameHeight, groundY;
+function resize() {
+    const aspect = 16 / 9;
+    const windowAspect = window.innerWidth / window.innerHeight;
+    if (windowAspect > aspect) {
+        gameHeight = window.innerHeight;
+        gameWidth = gameHeight * aspect;
+    } else {
+        gameWidth = window.innerWidth;
+        gameHeight = gameWidth / aspect;
+    }
+    canvas.width = gameWidth;
+    canvas.height = gameHeight;
+    groundY = gameHeight * 0.85;
+}
+window.addEventListener('resize', resize);
+resize();
+
+const CONFIG = {
+    gravity: 0.8,
+    friction: 0.8,
+    playerWidth: 60,
+    playerHeight: 120,
+    walkSpeed: 6,
+    jumpForce: -18,
+    dashForce: 15,
+    maxHealth: 100,
+    hitboxSize: 70,
+    comboWindow: 600,
+};
+
+class Entity {
+    constructor(x, y, color, id) {
+        this.id = id;
+        this.x = x;
+        this.y = y;
+        this.width = CONFIG.playerWidth;
+        this.height = CONFIG.playerHeight;
+        this.color = color;
+        this.vx = 0;
+        this.vy = 0;
+        this.health = CONFIG.maxHealth;
+        this.stamina = 100;
+        this.isJumping = false;
+        this.isBlocking = false;
+        this.isAttacking = false;
+        this.attackType = null; // 'punch', 'kick', 'special'
+        this.attackFrame = 0;
+        this.attackDuration = 20;
+        this.facing = id === 1 ? 1 : -1;
+        this.hitboxActive = false;
+        this.stunned = 0;
+        this.comboCount = 0;
+        this.lastHitTime = 0;
+        this.wins = 0;
+        this.isDead = false;
+        this.hasHitCurrentAttack = false;
+    }
+
+    update() {
+        if (this.stunned > 0) this.stunned--;
+        
+        // Gravity & Physics
+        if (this.y + this.height < groundY) {
+            this.vy += CONFIG.gravity;
+            this.isJumping = true;
+        } else {
+            this.vy = 0;
+            this.y = groundY - this.height;
+            this.isJumping = false;
+        }
+
+        this.x += this.vx;
+        this.y += this.vy;
+        this.vx *= CONFIG.friction;
+
+        // Boundaries
+        if (this.x < 0) this.x = 0;
+        if (this.x + this.width > gameWidth) this.x = gameWidth - this.width;
+
+        // Stamina regen
+        if (this.stamina < 100 && !this.isAttacking) this.stamina += 0.2;
+
+        // Attack Logic
+        if (this.isAttacking) {
+            this.attackFrame++;
+            // Hitbox active in middle of animation
+            if (this.attackFrame > 5 && this.attackFrame < 15) {
+                this.hitboxActive = true;
+            } else {
+                this.hitboxActive = false;
+            }
+
+            if (this.attackFrame >= this.attackDuration) {
+                this.isAttacking = false;
+                this.attackFrame = 0;
+                this.hitboxActive = false;
+                this.hasHitCurrentAttack = false;
+            }
+        }
+    }
+
+    draw(ctx) {
+        ctx.save();
+        
+        // Draw Shadow
+        ctx.fillStyle = 'rgba(0,0,0,0.3)';
+        ctx.beginPath();
+        ctx.ellipse(this.x + this.width/2, groundY, this.width/2, 10, 0, 0, Math.PI*2);
+        ctx.fill();
+
+        // Stun shake
+        if (this.stunned > 0) ctx.translate(Math.random()*4-2, 0);
+
+        // Body
+        ctx.fillStyle = this.color;
+        if (this.isBlocking) ctx.fillStyle = '#666';
+        ctx.fillRect(this.x, this.y, this.width, this.height);
+
+        // Eyes (facing)
+        ctx.fillStyle = 'white';
+        const eyeX = this.facing === 1 ? this.x + 40 : this.x + 10;
+        ctx.fillRect(eyeX, this.y + 20, 10, 5);
+
+        // Attack Visuals
+        if (this.isAttacking) {
+            ctx.fillStyle = 'white';
+            const reach = this.attackFrame * 4;
+            if (this.attackType === 'punch') {
+                ctx.fillRect(this.facing === 1 ? this.x + this.width : this.x - reach, this.y + 30, reach, 15);
+            } else if (this.attackType === 'kick') {
+                ctx.fillRect(this.facing === 1 ? this.x + this.width : this.x - reach, this.y + 80, reach, 20);
+            } else if (this.attackType === 'special') {
+                ctx.fillStyle = 'cyan';
+                ctx.fillRect(this.facing === 1 ? this.x + this.width : this.x - reach*2, this.y + 40, reach*2, 40);
+            }
+        }
+
+        // Hitbox Debug
+        // if (this.hitboxActive) {
+        //     ctx.strokeStyle = 'red';
+        //     ctx.strokeRect(this.getHitbox().x, this.getHitbox().y, this.getHitbox().w, this.getHitbox().h);
+        // }
+
+        ctx.restore();
+    }
+
+    getHitbox() {
+        const w = this.attackType === 'special' ? 150 : CONFIG.hitboxSize;
+        const h = this.attackType === 'special' ? 80 : CONFIG.hitboxSize;
+        return {
+            x: this.facing === 1 ? this.x + this.width : this.x - w,
+            y: this.y + 20,
+            w: w,
+            h: h
+        };
+    }
+
+    takeDamage(amount, knockback, isSpecial = false) {
+        if (this.isBlocking && !isSpecial) {
+            this.health -= amount * 0.1;
+            this.vx += knockback * 0.3;
+        } else {
+            this.health -= amount;
+            this.vx += knockback;
+            this.stunned = 15;
+            overlay.classList.add('flash');
+            setTimeout(() => overlay.classList.remove('flash'), 150);
+            playSound('hit');
+        }
+        if (this.health <= 0) {
+            this.health = 0;
+            this.isDead = true;
+        }
+    }
+
+    jump() {
+        if (!this.isJumping && this.stunned === 0) {
+            this.vy = CONFIG.jumpForce;
+            playSound('jump');
+        }
+    }
+
+    attack(type) {
+        if (this.isAttacking || this.stunned > 0) return;
+        const cost = type === 'special' ? 50 : 10;
+        if (this.stamina < cost) return;
+
+        this.stamina -= cost;
+        this.isAttacking = true;
+        this.attackType = type;
+        this.attackFrame = 0;
+        this.attackDuration = type === 'special' ? 30 : 20;
+        playSound(type === 'kick' ? 'kick' : 'punch');
+    }
+}
+
+/**
+ * GAME ENGINE
+ */
+let p1, p2, gameState = 'menu', gameMode = 'ai', level = 1;
+let keys = {};
+let timer = 99;
+let lastTime = 0;
+let timerInterval;
+
+function initPlayers() {
+    p1 = new Entity(100, groundY - 120, '#3b82f6', 1);
+    p2 = new Entity(gameWidth - 160, groundY - 120, '#ef4444', 2);
+    p1.wins = p1.wins || 0;
+    p2.wins = p2.wins || 0;
+}
+
+function startGame(mode) {
+    gameMode = mode;
+    gameState = 'playing';
+    document.getElementById('main-menu').classList.add('hidden');
+    document.getElementById('victory-screen').classList.add('hidden');
+    document.getElementById('level-display').innerText = `LEVEL ${level}`;
+    document.getElementById('p2-name').innerText = gameMode === 'ai' ? `AI BOT LVL ${level}` : "PLAYER 2";
+    
+    initPlayers();
+    startTimer();
+    requestAnimationFrame(gameLoop);
+}
+
+function startTimer() {
+    timer = 99;
+    clearInterval(timerInterval);
+    timerInterval = setInterval(() => {
+        if (gameState === 'playing') {
+            timer--;
+            if (timer <= 0) endGame('TIME UP');
+        }
+    }, 1000);
+}
+
+function gameLoop(timestamp) {
+    if (gameState !== 'playing' && gameState !== 'paused') return;
+    
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    
+    // Background Details
+    ctx.fillStyle = '#1a1a1a';
+    ctx.fillRect(0, groundY, gameWidth, gameHeight - groundY);
+    ctx.strokeStyle = '#333';
+    for(let i=0; i<gameWidth; i+=50) {
+        ctx.beginPath(); ctx.moveTo(i, groundY); ctx.lineTo(i-20, gameHeight); ctx.stroke();
+    }
+
+    if (gameState === 'playing') {
+        updateInput();
+        if (gameMode === 'ai') updateAI();
+        if (gameMode === 'network' && networkRole) updateNetwork();
+
+        p1.update();
+        p2.update();
+        checkCollisions();
+    }
+
+    p1.draw(ctx);
+    p2.draw(ctx);
+    updateUI();
+
+    if (p1.isDead) endGame('PLAYER 2 WINS');
+    else if (p2.isDead) endGame('PLAYER 1 WINS');
+
+    requestAnimationFrame(gameLoop);
+}
+
+function updateInput() {
+    // P1 Controls (Always local)
+    if (p1.stunned === 0) {
+        if (keys['KeyA'] || keys['ArrowLeft'] || activeTouch['ctrl-left']) {
+            p1.vx = -CONFIG.walkSpeed;
+            p1.facing = -1;
+        }
+        if (keys['KeyD'] || keys['ArrowRight'] || activeTouch['ctrl-right']) {
+            p1.vx = CONFIG.walkSpeed;
+            p1.facing = 1;
+        }
+        if (keys['KeyW'] || keys['ArrowUp'] || activeTouch['ctrl-jump']) p1.jump();
+        
+        p1.isBlocking = (keys['KeyL'] || keys['KeyS'] || activeTouch['ctrl-block']);
+        
+        if (keys['KeyJ'] || activeTouch['ctrl-punch']) p1.attack('punch');
+        if (keys['KeyK'] || activeTouch['ctrl-kick']) p1.attack('kick');
+        if (keys['Space'] || activeTouch['ctrl-special']) p1.attack('special');
+    }
+
+    // P2 Local Controls (if multiplayer local same keyboard)
+    if (gameMode === 'local-pvp' && p2.stunned === 0) {
+        // Add local keys if needed, but we focus on AI/Network
+    }
+}
+
+function checkCollisions() {
+    // P1 hitting P2
+    if (p1.hitboxActive && !p1.hasHitCurrentAttack) {
+        const hb = p1.getHitbox();
+        if (hb.x < p2.x + p2.width && hb.x + hb.w > p2.x && hb.y < p2.y + p2.height && hb.y + hb.h > p2.y) {
+            let dmg = p1.attackType === 'special' ? 25 : (p1.attackType === 'kick' ? 12 : 8);
+            p2.takeDamage(dmg, p1.facing * 10, p1.attackType === 'special');
+            p1.hasHitCurrentAttack = true;
+            p1.comboCount++;
+            p1.lastHitTime = Date.now();
+        }
+    }
+
+    // P2 hitting P1
+    if (p2.hitboxActive && !p2.hasHitCurrentAttack) {
+        const hb = p2.getHitbox();
+        if (hb.x < p1.x + p1.width && hb.x + hb.w > p1.x && hb.y < p1.y + p1.height && hb.y + hb.h > p1.y) {
+            let dmg = p2.attackType === 'special' ? 25 : (p2.attackType === 'kick' ? 12 : 8);
+            // AI Damage Scaling
+            if (gameMode === 'ai') dmg *= (1 + level * 0.05);
+            
+            p1.takeDamage(dmg, p2.facing * 10, p2.attackType === 'special');
+            p2.hasHitCurrentAttack = true;
+            p2.comboCount++;
+            p2.lastHitTime = Date.now();
+        }
+    }
+
+    // Combo Reset
+    if (Date.now() - p1.lastHitTime > CONFIG.comboWindow) p1.comboCount = 0;
+    if (Date.now() - p2.lastHitTime > CONFIG.comboWindow) p2.comboCount = 0;
+}
+
+function updateUI() {
+    document.getElementById('p1-health').style.width = (p1.health / CONFIG.maxHealth * 100) + '%';
+    document.getElementById('p2-health').style.width = (p2.health / CONFIG.maxHealth * 100) + '%';
+    document.getElementById('p1-stamina').style.width = p1.stamina + '%';
+    document.getElementById('p2-stamina').style.width = p2.stamina + '%';
+    document.getElementById('timer').innerText = timer;
+    
+    const p1c = document.getElementById('p1-combo');
+    if (p1.comboCount > 1) {
+        p1c.innerText = `COMBO x${p1.comboCount}`;
+        p1c.style.opacity = 1;
+    } else p1c.style.opacity = 0;
+
+    const p2c = document.getElementById('p2-combo');
+    if (p2.comboCount > 1) {
+        p2c.innerText = `COMBO x${p2.comboCount}`;
+        p2c.style.opacity = 1;
+    } else p2c.style.opacity = 0;
+}
+
+/**
+ * AI SYSTEM (100 Levels)
+ */
+let aiDecisionTimer = 0;
+function updateAI() {
+    if (p2.stunned > 0) return;
+    
+    aiDecisionTimer--;
+    if (aiDecisionTimer > 0) return;
+
+    // Scaling difficulty: decision speed
+    aiDecisionTimer = Math.max(5, 30 - Math.floor(level/5));
+
+    const dist = Math.abs(p1.x - p2.x);
+    p2.facing = p1.x > p2.x ? 1 : -1;
+
+    // Logical AI
+    if (dist > 150) {
+        // Approach
+        p2.vx = p2.facing * (CONFIG.walkSpeed * (0.8 + level * 0.01));
+    } else if (dist < 50) {
+        // Retreat or Attack
+        if (Math.random() < 0.3) p2.vx = -p2.facing * CONFIG.walkSpeed;
+        else p2.attack(Math.random() > 0.5 ? 'punch' : 'kick');
+    } else {
+        // Combat range
+        if (p1.isAttacking && Math.random() < (0.2 + level * 0.008)) {
+            p2.isBlocking = true;
+        } else {
+            p2.isBlocking = false;
+            if (Math.random() < (0.1 + level * 0.005)) {
+                const moves = ['punch', 'kick', 'special'];
+                p2.attack(moves[Math.floor(Math.random() * (level > 20 ? 3 : 2))]);
+            }
+        }
+    }
+
+    // Jump logic
+    if (p1.y < p2.y - 50 && Math.random() < 0.05) p2.jump();
+}
+
+/**
+ * MULTIPLAYER SYSTEM (WebRTC P2P)
+ */
+let peerConn, dataChannel, networkRole;
+function openMultiplayer() {
+    document.getElementById('main-menu').classList.add('hidden');
+    document.getElementById('multiplayer-menu').classList.remove('hidden');
+}
+
+function closeMultiplayer() {
+    document.getElementById('multiplayer-menu').classList.add('hidden');
+    document.getElementById('main-menu').classList.remove('hidden');
+}
+
+function hostGame() {
+    networkRole = 'host';
+    document.getElementById('multi-init').classList.add('hidden');
+    document.getElementById('multi-host').classList.remove('hidden');
+    
+    peerConn = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+    dataChannel = peerConn.createDataChannel("gameData");
+    setupDataChannel();
+
+    peerConn.onicecandidate = e => {
+        if (!e.candidate) {
+            document.getElementById('host-offer').value = btoa(JSON.stringify(peerConn.localDescription));
+        }
+    };
+
+    peerConn.createOffer().then(offer => peerConn.setLocalDescription(offer));
+}
+
+function connectHost() {
+    const answer = JSON.parse(atob(document.getElementById('host-answer-input').value));
+    peerConn.setRemoteDescription(new RTCSessionDescription(answer));
+}
+
+function joinGameUI() {
+    networkRole = 'client';
+    document.getElementById('multi-init').classList.add('hidden');
+    document.getElementById('multi-join').classList.remove('hidden');
+}
+
+function generateAnswer() {
+    const offer = JSON.parse(atob(document.getElementById('join-offer-input').value));
+    peerConn = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+    
+    peerConn.ondatachannel = e => {
+        dataChannel = e.channel;
+        setupDataChannel();
+    };
+
+    peerConn.onicecandidate = e => {
+        if (!e.candidate) {
+            document.getElementById('join-answer-out').value = btoa(JSON.stringify(peerConn.localDescription));
+            document.getElementById('join-answer-box').classList.remove('hidden');
+        }
+    };
+
+    peerConn.setRemoteDescription(new RTCSessionDescription(offer))
+        .then(() => peerConn.createAnswer())
+        .then(answer => peerConn.setLocalDescription(answer));
+}
+
+function setupDataChannel() {
+    dataChannel.onopen = () => {
+        console.log("P2P Connected");
+        document.getElementById('multiplayer-menu').classList.add('hidden');
+        startGame('network');
+    };
+    dataChannel.onmessage = e => {
+        const data = JSON.parse(e.data);
+        const remote = networkRole === 'host' ? p2 : p1;
+        remote.x = data.x;
+        remote.y = data.y;
+        remote.facing = data.facing;
+        remote.health = data.health;
+        remote.stamina = data.stamina;
+        remote.isAttacking = data.isAttacking;
+        remote.attackType = data.attackType;
+        remote.attackFrame = data.attackFrame;
+        remote.isBlocking = data.isBlocking;
+        remote.hitboxActive = data.hitboxActive;
+    };
+}
+
+function updateNetwork() {
+    if (dataChannel && dataChannel.readyState === 'open') {
+        const local = networkRole === 'host' ? p1 : p2;
+        dataChannel.send(JSON.stringify({
+            x: local.x,
+            y: local.y,
+            facing: local.facing,
+            health: local.health,
+            stamina: local.stamina,
+            isAttacking: local.isAttacking,
+            attackType: local.attackType,
+            attackFrame: local.attackFrame,
+            isBlocking: local.isBlocking,
+            hitboxActive: local.hitboxActive
+        }));
+    }
+}
+
+/**
+ * GAME STATE MANAGEMENT
+ */
+function endGame(text) {
+    gameState = 'ended';
+    clearInterval(timerInterval);
+    
+    if (text.includes('PLAYER 1')) p1.wins++;
+    else if (text.includes('PLAYER 2')) p2.wins++;
+
+    document.getElementById('p1-wins').innerText = '★'.repeat(p1.wins);
+    document.getElementById('p2-wins').innerText = '★'.repeat(p2.wins);
+    
+    document.getElementById('victory-text').innerText = text;
+    document.getElementById('victory-screen').classList.remove('hidden');
+    
+    const nextBtn = document.getElementById('next-level-btn');
+    if (gameMode === 'ai' && text.includes('PLAYER 1')) {
+        nextBtn.classList.remove('hidden');
+    } else {
+        nextBtn.classList.add('hidden');
+    }
+}
+
+function nextLevel() {
+    level++;
+    startGame('ai');
+}
+
+function pauseGame() {
+    if (gameState === 'playing') {
+        gameState = 'paused';
+        document.getElementById('pause-menu').classList.remove('hidden');
+    }
+}
+
+function resumeGame() {
+    gameState = 'playing';
+    document.getElementById('pause-menu').classList.add('hidden');
+}
+
+window.addEventListener('keydown', e => {
+    keys[e.code] = true;
+    if (e.code === 'Escape') {
+        if (gameState === 'playing') {
+            gameState = 'paused';
+            document.getElementById('pause-menu').classList.remove('hidden');
+        } else if (gameState === 'paused') {
+            resumeGame();
+        }
+    }
+});
+window.addEventListener('keyup', e => keys[e.code] = false);
+
+/**
+ * TOUCH HANDLING
+ */
+const activeTouch = {};
+const touchBtns = ['ctrl-left', 'ctrl-right', 'ctrl-jump', 'ctrl-down', 'ctrl-punch', 'ctrl-kick', 'ctrl-block', 'ctrl-special'];
+touchBtns.forEach(id => {
+    const el = document.getElementById(id);
+    el.addEventListener('touchstart', (e) => { e.preventDefault(); activeTouch[id] = true; });
+    el.addEventListener('touchend', (e) => { e.preventDefault(); activeTouch[id] = false; });
+});
+
+</script>
+</body>
+</html>
